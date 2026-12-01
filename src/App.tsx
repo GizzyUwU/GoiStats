@@ -1680,7 +1680,7 @@ const App = (): JSX.Element => {
                           onClick={() => toggleSort("devlogsLastThreeDays")}
                           title={resp().ended
                             ? "Total devlogs reviewed"
-                            : "Devlogs reviewed in the last 3 days — reviewers with nothing in that window aren't ranked"}
+                            : "Devlogs reviewed in the last 3 days - reviewers with nothing in that window aren't ranked"}
                         >
                           Devlogs <span class="th-sub">
                             {resp().ended ? "(total)" : "(3 day)"}
@@ -1694,7 +1694,7 @@ const App = (): JSX.Element => {
                           }
                           title={resp().ended
                             ? "Total projects reviewed"
-                            : "Projects completed in the last 3 days — one per ship review, however many devlogs it covered"}
+                            : "Projects completed in the last 3 days - one per ship review, however many devlogs it covered"}
                         >
                           Projects <span class="th-sub">
                             {resp().ended ? "(total)" : "(3 days)"}
