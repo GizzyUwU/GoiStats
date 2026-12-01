@@ -955,6 +955,7 @@ const LeaderboardHistory: Component<{ ended?: boolean }> = (props) => {
 
 const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
   const lb = (): ReviewerEntry[] => props.resp.data.reviewerLb ?? [];
+  const graph = (): Graph => props.resp.data.graph;
 
   const totalDevlogs = createMemo(() =>
     lb().reduce((s, r) => s + r.devlogsLastThreeDays, 0),
@@ -978,6 +979,25 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
   const topStardust = createMemo(() =>
     [...lb()].sort((a, b) => b.stardustEarnt - a.stardustEarnt)[0],
   );
+
+  const lockedInDays = createMemo(() => {
+    const counts = new Map<string, number>();
+    for (const day of graph().dates) {
+      for (const entry of day.reviewers) {
+        if (entry.reviews >= 30) {
+          counts.set(entry.reviewer, (counts.get(entry.reviewer) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  });
+
+  const topLockedIn = createMemo(() => {
+    const entries = [...lockedInDays().entries()];
+    if (entries.length === 0) return null;
+    const sorted = entries.sort((a, b) => b[1] - a[1]);
+    return { reviewer: sorted[0][0], days: sorted[0][1] };
+  });
 
   return (
     <section class="final-recap">
@@ -1048,6 +1068,22 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
                 {topStardust()!.reviewer}
               </a>{" "}
               — {Math.round(topStardust()!.stardustEarnt).toLocaleString()}
+            </span>
+          </Show>
+        </div>
+        <div class="recap-highlight">
+          <span class="recap-highlight-label">Most Locked In</span>
+          <Show when={topLockedIn()}>
+            <span class="recap-highlight-value">
+              <a
+                class="a-tag"
+                href={
+                  "https://stardance.hackclub.com/@" + topLockedIn()!.reviewer
+                }
+              >
+                {topLockedIn()!.reviewer}
+              </a>{" "}
+              — {topLockedIn()!.days} day{topLockedIn()!.days !== 1 ? "s" : ""} at 30+
             </span>
           </Show>
         </div>
