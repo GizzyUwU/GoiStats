@@ -14,6 +14,7 @@ const HCES_URL = process.env.HCES_URL ?? "https://hces.gizzy.gay";
 
 const CACHE_TTL_MS = Number(process.env.CACHE_TTL_MS ?? 60_000);
 const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS ?? 60_000);
+const GOI_ENDED = process.env.GOI_ENDED !== "false";
 
 if (!STARDANCE_COOKIE || !HCES_BEARER_TOKEN) {
   throw new Error("STARDANCE_COOKIE and HCES_BEARER_TOKEN environment variables are required");
@@ -57,9 +58,11 @@ const refreshCache = async (): Promise<CacheEntry> => {
     const data = await fetchGoiStats();
     const now = Date.now();
     cache = { data, fetchedAt: now, expiresAt: now + CACHE_TTL_MS };
-    recordLeaderboard(data.reviewerLb).catch((err) =>
-      console.error("Failed to record leaderboard snapshot:", err),
-    );
+    if (!GOI_ENDED) {
+      recordLeaderboard(data.reviewerLb).catch((err) =>
+        console.error("Failed to record leaderboard snapshot:", err),
+      );
+    }
     return cache;
   })().finally(() => {
     inflight = null;
@@ -102,7 +105,10 @@ const getStatsForMeta = async (): Promise<GoiStats | null> => {
   }
 };
 
-const buildOgDescription = (stats: GoiStats, shart = false): string => {
+const buildOgDescription = (stats: GoiStats, shart = false, ended = false): string => {
+  if (ended) {
+    return `${shart ? "S.H.A.R.T" : "GOI"} has ended! Final totals are in. GG everyone!`;
+  }
   const cats = (stats.categories ?? []).filter(
     (c) => c.type.toLowerCase() !== "all types",
   );
@@ -144,7 +150,7 @@ const serveIndexWithMeta = async (host: string | null): Promise<Response> => {
       : "https://goi.gizzy.gay";
   const imageUrl = `${siteUrl}/oooo.jpg`;
   const description = stats
-    ? buildOgDescription(stats, isShart)
+    ? buildOgDescription(stats, isShart, GOI_ENDED)
     : isShart
       ? SHART_FALLBACK_DESCRIPTION
       : "Oooo! Finally stats on the Guardians of Integrity team!";
@@ -260,7 +266,7 @@ const app = new Elysia()
   .get("/api/goistats", async ({ set }) => {
     const now = Date.now();
 
-    if (!cache || cache.expiresAt <= now) {
+    if (!GOI_ENDED && (!cache || cache.expiresAt <= now)) {
       try {
         await refreshCache();
       } catch (err) {
@@ -281,6 +287,7 @@ const app = new Elysia()
       data: cache.data,
       fetchedAt: new Date(cache.fetchedAt).toISOString(),
       nextRefresh: new Date(cache.expiresAt).toISOString(),
+      ended: GOI_ENDED,
     };
   })
   .get("/api/lb/history", async ({ set }) => {
@@ -365,9 +372,25 @@ const app = new Elysia()
 
 console.log(`Server running on http://localhost:${app.server?.port}`);
 
+if (GOI_ENDED) {
+  console.log("[goistats] GOI_ENDED is set — fetching once, no polling or recording");
+}
+
 let lastDayKey = currentDayWindow().dayKey;
 
 const poll = async (): Promise<void> => {
+  if (GOI_ENDED) {
+    if (!cache) {
+      try {
+        await refreshCache();
+        console.log("[goistats] initial fetch complete (event ended)");
+      } catch (err) {
+        console.error("[goistats] initial fetch failed:", err);
+      }
+    }
+    return;
+  }
+
   const day = currentDayWindow();
   if (day.dayKey !== lastDayKey) {
     console.log(

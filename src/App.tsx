@@ -775,6 +775,7 @@ type GoiStatsResponse = {
   data: GoiStats;
   fetchedAt: string;
   nextRefresh: string;
+  ended?: boolean;
 };
 
 const fetchGoiStats = async (): Promise<GoiStatsResponse> => {
@@ -829,7 +830,7 @@ const daysSince = (date: string): number => {
   );
 };
 
-const LeaderboardHistory: Component = () => {
+const LeaderboardHistory: Component<{ ended?: boolean }> = (props) => {
   const historyQuery = createQuery(() => ({
     queryKey: ["lb-history"],
     queryFn: fetchLbHistory,
@@ -851,7 +852,7 @@ const LeaderboardHistory: Component = () => {
   return (
     <section class="chart-section history-section">
       <h2>
-        Past Leaderboards{" "}
+        {props.ended ? "Saved Leaderboards" : "Past Leaderboards"}{" "}
         <span class="lb-subtitle">(saved daily at 4pm ET)</span>
       </h2>
 
@@ -952,6 +953,109 @@ const LeaderboardHistory: Component = () => {
   );
 };
 
+const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
+  const lb = (): ReviewerEntry[] => props.resp.data.reviewerLb ?? [];
+
+  const totalDevlogs = createMemo(() =>
+    lb().reduce((s, r) => s + r.devlogsLastThreeDays, 0),
+  );
+  const totalProjects = createMemo(() =>
+    lb().reduce((s, r) => s + r.projectsReviewedLastThreeDays, 0),
+  );
+  const totalStardust = createMemo(() =>
+    lb().reduce((s, r) => s + r.stardustEarnt, 0),
+  );
+  const totalReviewers = createMemo(() => lb().length);
+
+  const topDevlogs = createMemo(() =>
+    [...lb()].sort((a, b) => b.devlogsLastThreeDays - a.devlogsLastThreeDays)[0],
+  );
+  const topProjects = createMemo(() =>
+    [...lb()].sort(
+      (a, b) => b.projectsReviewedLastThreeDays - a.projectsReviewedLastThreeDays,
+    )[0],
+  );
+  const topStardust = createMemo(() =>
+    [...lb()].sort((a, b) => b.stardustEarnt - a.stardustEarnt)[0],
+  );
+
+  return (
+    <section class="final-recap">
+      <h2>Final Recap</h2>
+      <div class="stat-cards">
+        <div class="stat-card">
+          <span class="stat-label">Total Devlogs Reviewed</span>
+          <span class="stat-value">{totalDevlogs().toLocaleString()}</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Total Projects Reviewed</span>
+          <span class="stat-value">{totalProjects().toLocaleString()}</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Total Stardust Earned</span>
+          <span class="stat-value">
+            {Math.round(totalStardust()).toLocaleString()}
+          </span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Reviewers</span>
+          <span class="stat-value">{totalReviewers()}</span>
+        </div>
+      </div>
+      <div class="recap-highlights">
+        <div class="recap-highlight">
+          <span class="recap-highlight-label">Most Devlogs</span>
+          <Show when={topDevlogs()}>
+            <span class="recap-highlight-value">
+              <a
+                class="a-tag"
+                href={
+                  "https://stardance.hackclub.com/@" + topDevlogs()!.reviewer
+                }
+              >
+                {topDevlogs()!.reviewer}
+              </a>{" "}
+              — {topDevlogs()!.devlogsLastThreeDays.toLocaleString()}
+            </span>
+          </Show>
+        </div>
+        <div class="recap-highlight">
+          <span class="recap-highlight-label">Most Projects</span>
+          <Show when={topProjects()}>
+            <span class="recap-highlight-value">
+              <a
+                class="a-tag"
+                href={
+                  "https://stardance.hackclub.com/@" + topProjects()!.reviewer
+                }
+              >
+                {topProjects()!.reviewer}
+              </a>{" "}
+              — {topProjects()!.projectsReviewedLastThreeDays.toLocaleString()}
+            </span>
+          </Show>
+        </div>
+        <div class="recap-highlight">
+          <span class="recap-highlight-label">Most Stardust</span>
+          <Show when={topStardust()}>
+            <span class="recap-highlight-value">
+              <a
+                class="a-tag"
+                href={
+                  "https://stardance.hackclub.com/@" + topStardust()!.reviewer
+                }
+              >
+                {topStardust()!.reviewer}
+              </a>{" "}
+              — {Math.round(topStardust()!.stardustEarnt).toLocaleString()}
+            </span>
+          </Show>
+        </div>
+      </div>
+    </section>
+  );
+};
+
 const App = (): JSX.Element => {
   const [sortKey, setSortKey] = createSignal<SortKey>("stardustEarnt");
   const [sortDir, setSortDir] = createSignal<SortDirection>("desc");
@@ -977,6 +1081,7 @@ const App = (): JSX.Element => {
     queryKey: ["goistats"],
     queryFn: fetchGoiStats,
     refetchInterval: (query) => {
+      if (query.state.data?.ended) return false;
       const nextRefresh = query.state.data?.nextRefresh;
       if (!nextRefresh) return false;
       return Math.max(1000, new Date(nextRefresh).getTime() - Date.now());
@@ -986,6 +1091,19 @@ const App = (): JSX.Element => {
   const [hiddenCats, setHiddenCats] = createSignal<Set<string>>(new Set());
   const [catOverrides, setCatOverrides] = createSignal<Set<string>>(new Set());
   const [excludeBroken, setExcludeBroken] = createSignal<boolean>(true);
+  const [popupDismissed, setPopupDismissed] = createSignal<boolean>(
+    localStorage.getItem("goi-ended-popup-dismissed") === "true"
+  );
+
+  const dismissPopup = () => {
+    localStorage.setItem("goi-ended-popup-dismissed", "true");
+    setPopupDismissed(true);
+  };
+
+  const reopenPopup = () => {
+    localStorage.removeItem("goi-ended-popup-dismissed");
+    setPopupDismissed(false);
+  };
 
   const isCategoryVisible = (type: string): boolean => {
     if (catOverrides().has(type)) return true;
@@ -1134,11 +1252,14 @@ const App = (): JSX.Element => {
   );
 
   const ogDescription = createMemo(() => {
+    const prefix = isShartHost() ? "S.H.A.R.T" : "GOI";
+    if (statsQuery.data?.ended) {
+      return `${prefix} has ended! Final totals are in. GG everyone!`;
+    }
     const projects = displayedPendingReviews();
     const devlogs = displayedPendingDevlogs();
     const projectWord = projects === 1 ? "project" : "projects";
     const devlogWord = devlogs === 1 ? "devlog" : "devlogs";
-    const prefix = isShartHost() ? "S.H.A.R.T" : "GOI";
     return `${prefix} Stats yum! ${projects} ${projectWord} (${devlogs} ${devlogWord}) left to review!`;
   });
 
@@ -1295,15 +1416,25 @@ const App = (): JSX.Element => {
             </div>
           </Show>
         </div>
+        <Show when={statsQuery.data?.ended && popupDismissed()}>
+          <button class="recap-reopen-btn" onClick={reopenPopup}>
+            View Final Recap
+          </button>
+        </Show>
         <Show when={statsQuery.data}>
           {(resp) => (
             <div class="header-meta">
               <span class="last-fetched">
                 Updated {new Date(resp().fetchedAt).toLocaleTimeString()}
               </span>
-              <span class="refresh-countdown">
-                Refresh in {formatDuration(refreshInMs())}
-              </span>
+              <Show when={!resp().ended}>
+                <span class="refresh-countdown">
+                  Refresh in {formatDuration(refreshInMs())}
+                </span>
+              </Show>
+              <Show when={resp().ended}>
+                <span class="refresh-countdown">Event ended</span>
+              </Show>
             </div>
           )}
         </Show>
@@ -1312,47 +1443,65 @@ const App = (): JSX.Element => {
       <Show when={statsQuery.data}>
         {(resp) => (
           <>
-            <div class="broken-toggle-bar">
-              <label
-                class="broken-toggle"
-                classList={{ disabled: !brokenCheckRan() }}
-                title={
-                  brokenCheckRan()
-                    ? "Remove projects with broken links from the totals below"
-                    : "Broken link check hasn't run yet"
-                }
-              >
-                <input
-                  type="checkbox"
-                  checked={excludeBroken()}
-                  disabled={!brokenCheckRan()}
-                  onChange={(e) => setExcludeBroken(e.currentTarget.checked)}
-                />
-                <span class="broken-toggle-switch" aria-hidden="true" />
-                <span class="broken-toggle-label">
-                  Remove broken links
-                </span>
-              </label>
-              <Show when={!brokenCheckRan()}>
-                <span class="broken-toggle-note">
-                  Broken link check hasn't run yet
-                </span>
-              </Show>
-              <Show when={brokenCheckRan() && excludeBrokenActive()}>
-                <span class="broken-toggle-note">
-                  Excluding {filteredBrokenLinks() ?? 0} broken reviews,{" "}
-                  {filteredBrokenDevlogs() ?? 0} devlogs,{" "}
-                  {formatRounded(filteredBrokenHours() ?? 0)} hours
-                </span>
-              </Show>
-              <Show when={brokenCheckRan() && !excludeBrokenActive()}>
-                <span class="broken-toggle-note">
-                  Including {filteredBrokenLinks() ?? 0} broken reviews,{" "}
-                  {filteredBrokenDevlogs() ?? 0} devlogs,{" "}
-                  {formatRounded(filteredBrokenHours() ?? 0)} hours
-                </span>
-              </Show>
-            </div>
+            <Show when={resp().ended && !popupDismissed()}>
+              <div class="ended-popup-overlay">
+                <div class="ended-popup">
+                  <button class="ended-popup-close" onClick={dismissPopup}>
+                    &times;
+                  </button>
+                  <div class="ended-popup-header">
+                    <div class="ended-popup-title">GOI has ended</div>
+                    <div class="ended-popup-sub">
+                      Stardance is over! No more projects in the queue to review! We are in force-retirement!
+                    </div>
+                  </div>
+                  <FinalRecap resp={resp()} />
+                </div>
+              </div>
+            </Show>
+            <Show when={!resp().ended}>
+              <div class="broken-toggle-bar">
+                <label
+                  class="broken-toggle"
+                  classList={{ disabled: !brokenCheckRan() }}
+                  title={
+                    brokenCheckRan()
+                      ? "Remove projects with broken links from the totals below"
+                      : "Broken link check hasn't run yet"
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    checked={excludeBroken()}
+                    disabled={!brokenCheckRan()}
+                    onChange={(e) => setExcludeBroken(e.currentTarget.checked)}
+                  />
+                  <span class="broken-toggle-switch" aria-hidden="true" />
+                  <span class="broken-toggle-label">
+                    Remove broken links
+                  </span>
+                </label>
+                <Show when={!brokenCheckRan()}>
+                  <span class="broken-toggle-note">
+                    Broken link check hasn't run yet
+                  </span>
+                </Show>
+                <Show when={brokenCheckRan() && excludeBrokenActive()}>
+                  <span class="broken-toggle-note">
+                    Excluding {filteredBrokenLinks() ?? 0} broken reviews,{" "}
+                    {filteredBrokenDevlogs() ?? 0} devlogs,{" "}
+                    {formatRounded(filteredBrokenHours() ?? 0)} hours
+                  </span>
+                </Show>
+                <Show when={brokenCheckRan() && !excludeBrokenActive()}>
+                  <span class="broken-toggle-note">
+                    Including {filteredBrokenLinks() ?? 0} broken reviews,{" "}
+                    {filteredBrokenDevlogs() ?? 0} devlogs,{" "}
+                    {formatRounded(filteredBrokenHours() ?? 0)} hours
+                  </span>
+                </Show>
+              </div>
+            </Show>
             <div class="stat-cards">
               <div class="stat-card">
                 <span class="stat-label">Pending Reviews</span>
@@ -1470,8 +1619,17 @@ const App = (): JSX.Element => {
           <>
             <section class="leaderboard">
               <h2>
-                Reviewer Leaderboard{" "}
-                <span class="lb-subtitle">(past 3 days)</span>
+                {resp().ended ? (
+                  <>
+                    Final Totals{" "}
+                    <span class="lb-subtitle">(all time)</span>
+                  </>
+                ) : (
+                  <>
+                    Reviewer Leaderboard{" "}
+                    <span class="lb-subtitle">(past 3 days)</span>
+                  </>
+                )}
               </h2>
 
               <Show when={!isMobile()}>
@@ -1484,9 +1642,13 @@ const App = (): JSX.Element => {
                         <th
                           class="sortable"
                           onClick={() => toggleSort("devlogsLastThreeDays")}
-                          title="Devlogs reviewed in the last 3 days — reviewers with nothing in that window aren't ranked"
+                          title={resp().ended
+                            ? "Total devlogs reviewed"
+                            : "Devlogs reviewed in the last 3 days — reviewers with nothing in that window aren't ranked"}
                         >
-                          Devlogs <span class="th-sub">(3 day)</span>
+                          Devlogs <span class="th-sub">
+                            {resp().ended ? "(total)" : "(3 day)"}
+                          </span>
                           {sortIndicator("devlogsLastThreeDays")}
                         </th>
                         <th
@@ -1494,9 +1656,13 @@ const App = (): JSX.Element => {
                           onClick={() =>
                             toggleSort("projectsReviewedLastThreeDays")
                           }
-                          title="Projects completed in the last 3 days — one per ship review, however many devlogs it covered"
+                          title={resp().ended
+                            ? "Total projects reviewed"
+                            : "Projects completed in the last 3 days — one per ship review, however many devlogs it covered"}
                         >
-                          Projects <span class="th-sub">(3 days)</span>
+                          Projects <span class="th-sub">
+                            {resp().ended ? "(total)" : "(3 days)"}
+                          </span>
                           {sortIndicator("projectsReviewedLastThreeDays")}
                         </th>
                         <th
@@ -1577,7 +1743,7 @@ const App = (): JSX.Element => {
                     class={`lb-sort-btn ${sortKey() === "projectsReviewedLastThreeDays" ? "active" : ""}`}
                     onClick={() => toggleSort("projectsReviewedLastThreeDays")}
                   >
-                    Reviews
+                    {resp().ended ? "Projects" : "Reviews"}
                   </button>
                   <button
                     class={`lb-sort-btn ${sortKey() === "lockedInSoFarThisWeek" ? "active" : ""}`}
@@ -1620,7 +1786,9 @@ const App = (): JSX.Element => {
                             </span>
                           </div>
                           <div class="lb-card-stat">
-                            <span class="lb-card-stat-label">Reviews (3d)</span>
+                            <span class="lb-card-stat-label">
+                              {resp().ended ? "Projects" : "Reviews (3d)"}
+                            </span>
                             <span class="lb-card-stat-val">
                               {entry.projectsReviewedLastThreeDays}
                             </span>
@@ -1672,7 +1840,7 @@ const App = (): JSX.Element => {
         )}
       </Show>
 
-      <LeaderboardHistory />
+      <LeaderboardHistory ended={statsQuery.data?.ended} />
     </div>
   );
 };
