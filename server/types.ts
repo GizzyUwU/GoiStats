@@ -1,4 +1,11 @@
+import type { Graph } from "./schema.js";
+
 export type { ReviewerEntry, GraphReviewer, GraphDateEntry, Graph, PersonalStats, GoiStats, CategoryEntry } from "./schema.js";
+
+export type SavedGraphResponse = {
+  graph: Graph | null;
+  savedAt: string | null;
+};
 
 export type LbHistoryEntry = {
   dayKey: string;

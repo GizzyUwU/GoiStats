@@ -4,7 +4,13 @@ import { join, resolve, sep } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import type { GoiStats } from "./types.js";
 import { goiStatsSchema } from "./schema.js";
-import { db, recordLeaderboard, runMigrations } from "./db/index.js";
+import {
+  db,
+  getGraphSnapshot,
+  recordLeaderboard,
+  runMigrations,
+  saveGraphSnapshot,
+} from "./db/index.js";
 import { lbChanges, lbDays } from "./db/schema.js";
 import { currentDayWindow } from "./db/day.js";
 
@@ -58,6 +64,11 @@ const refreshCache = async (): Promise<CacheEntry> => {
     const data = await fetchGoiStats();
     const now = Date.now();
     cache = { data, fetchedAt: now, expiresAt: now + CACHE_TTL_MS };
+    try {
+      await saveGraphSnapshot(data.graph);
+    } catch (err) {
+      console.error("Failed to save reviews-by-date snapshot:", err);
+    }
     if (!GOI_ENDED) {
       recordLeaderboard(data.reviewerLb).catch((err) =>
         console.error("Failed to record leaderboard snapshot:", err),
@@ -311,6 +322,18 @@ const app = new Elysia()
         finalizedAt: d.finalizedAt?.toISOString() ?? null,
         entries: [...d.entries].sort((a, b) => a.rank - b.rank),
       })),
+    };
+  })
+  .get("/api/graph/saved", async ({ set }) => {
+    if (!db) {
+      set.status = 503;
+      return { error: "DATABASE_URL is not configured" };
+    }
+
+    const snapshot = await getGraphSnapshot();
+    return {
+      graph: snapshot?.graph ?? null,
+      savedAt: snapshot?.capturedAt.toISOString() ?? null,
     };
   })
   .get("/api/lb/changes", async ({ query, set }) => {

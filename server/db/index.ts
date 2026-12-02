@@ -2,9 +2,16 @@ import { and, eq, isNull, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
-import type { ReviewerEntry } from "../types.js";
+import type { Graph, ReviewerEntry } from "../types.js";
 import * as schema from "./schema.js";
-import { lbChanges, lbEntries, lbDays, type LbEntry } from "./schema.js";
+import {
+  graphSnapshots,
+  lbChanges,
+  lbEntries,
+  lbDays,
+  type GraphSnapshot,
+  type LbEntry,
+} from "./schema.js";
 import { currentDayWindow, forceNextDay } from "./day.js";
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -198,4 +205,78 @@ export const recordLeaderboard = async (
       });
     }
   });
+};
+
+const GRAPH_SNAPSHOT_KEY = "latest";
+
+// Merge snapshots by date and reviewer so a later scrape that only covers a
+// shorter window (or comes back empty) can never erase history we already have.
+const mergeGraphs = (existing: Graph | null, incoming: Graph): Graph => {
+  const order: string[] = [];
+  const seenDates = new Set<string>();
+  const byDate = new Map<string, Map<string, number>>();
+
+  const add = (graph: Graph) => {
+    for (const day of graph.dates) {
+      if (!seenDates.has(day.date)) {
+        seenDates.add(day.date);
+        order.push(day.date);
+      }
+
+      let reviewers = byDate.get(day.date);
+      if (!reviewers) {
+        reviewers = new Map<string, number>();
+        byDate.set(day.date, reviewers);
+      }
+
+      for (const entry of day.reviewers) {
+        reviewers.set(
+          entry.reviewer,
+          Math.max(reviewers.get(entry.reviewer) ?? 0, entry.reviews),
+        );
+      }
+    }
+  };
+
+  if (existing) add(existing);
+  add(incoming);
+
+  return {
+    dates: order.map((date) => ({
+      date,
+      reviewers: [...(byDate.get(date) ?? new Map<string, number>())].map(
+        ([reviewer, reviews]) => ({ reviewer, reviews }),
+      ),
+    })),
+  };
+};
+
+export const saveGraphSnapshot = async (graph: Graph): Promise<void> => {
+  if (!db || graph.dates.length === 0) return;
+
+  const existing = await db.query.graphSnapshots.findFirst({
+    where: eq(graphSnapshots.key, GRAPH_SNAPSHOT_KEY),
+  });
+  const merged = mergeGraphs(existing?.graph ?? null, graph);
+
+  if (existing && JSON.stringify(existing.graph) === JSON.stringify(merged)) {
+    return;
+  }
+
+  const now = new Date();
+  await db
+    .insert(graphSnapshots)
+    .values({ key: GRAPH_SNAPSHOT_KEY, graph: merged, capturedAt: now })
+    .onConflictDoUpdate({
+      target: graphSnapshots.key,
+      set: { graph: merged, capturedAt: now },
+    });
+};
+
+export const getGraphSnapshot = async (): Promise<GraphSnapshot | null> => {
+  if (!db) return null;
+  const snapshot = await db.query.graphSnapshots.findFirst({
+    where: eq(graphSnapshots.key, GRAPH_SNAPSHOT_KEY),
+  });
+  return snapshot ?? null;
 };

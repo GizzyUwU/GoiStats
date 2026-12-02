@@ -4,12 +4,14 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   serial,
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
+import type { Graph } from "../schema.js";
 
 export const lbDays = pgTable(
   "lb_days",
@@ -81,6 +83,14 @@ export const lbChanges = pgTable(
   (t) => [index("lb_changes_lookup_idx").on(t.dayKey, t.reviewer, t.capturedAt)],
 );
 
+export const graphSnapshots = pgTable("graph_snapshots", {
+  key: text("key").primaryKey(),
+  graph: jsonb("graph").$type<Graph>().notNull(),
+  capturedAt: timestamp("captured_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export const lbDaysRelations = relations(lbDays, ({ many }) => ({
   entries: many(lbEntries),
   changes: many(lbChanges),
@@ -103,3 +113,4 @@ export const lbChangesRelations = relations(lbChanges, ({ one }) => ({
 export type LbDay = typeof lbDays.$inferSelect;
 export type LbEntry = typeof lbEntries.$inferSelect;
 export type LbChange = typeof lbChanges.$inferSelect;
+export type GraphSnapshot = typeof graphSnapshots.$inferSelect;

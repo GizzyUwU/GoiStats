@@ -18,6 +18,7 @@ import type {
   Graph,
   LbHistoryResponse,
   LbHistoryDay,
+  SavedGraphResponse,
   ReviewerEntry,
 } from "./types";
 import "./App.css";
@@ -790,6 +791,66 @@ const fetchLbHistory = async (): Promise<LbHistoryResponse> => {
   return (await res.json()) as LbHistoryResponse;
 };
 
+const fetchSavedGraph = async (): Promise<SavedGraphResponse> => {
+  const res = await fetch("/api/graph/saved");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as SavedGraphResponse;
+};
+
+const ReviewsByDateSection: Component<{ graph: Graph }> = (props) => {
+  const savedQuery = createQuery(() => ({
+    queryKey: ["saved-graph"],
+    queryFn: fetchSavedGraph,
+    staleTime: Infinity,
+    retry: 1,
+  }));
+  const [useSaved, setUseSaved] = createSignal(true);
+
+  const savedGraph = (): Graph | null => {
+    const graph = savedQuery.data?.graph;
+    return graph && graph.dates.length > 0 ? graph : null;
+  };
+  const showingSaved = (): boolean => useSaved() && savedGraph() !== null;
+
+  const statusNote = (): string => {
+    if (!useSaved()) return "Using live dashboard data";
+    if (savedGraph()) {
+      const savedAt = savedQuery.data?.savedAt;
+      return savedAt
+        ? `Using saved snapshot from ${formatEtTimestamp(savedAt)}`
+        : "Using saved snapshot";
+    }
+    if (savedQuery.isPending) return "Loading saved data...";
+    if (savedQuery.isError)
+      return "Saved data unavailable - showing live dashboard data";
+    return "No saved data yet - showing live dashboard data";
+  };
+
+  return (
+    <section class="chart-section">
+      <h2>Reviews by Date</h2>
+      <div class="broken-toggle-bar">
+        <label
+          class="broken-toggle"
+          title="Show the saved reviews-by-date snapshot instead of the live dashboard chart"
+        >
+          <input
+            type="checkbox"
+            checked={useSaved()}
+            onChange={(e) => setUseSaved(e.currentTarget.checked)}
+          />
+          <span class="broken-toggle-switch" aria-hidden="true" />
+          <span class="broken-toggle-label">Saved data</span>
+        </label>
+        <span class="broken-toggle-note">{statusNote()}</span>
+      </div>
+      <ReviewsByDateChart
+        graph={showingSaved() ? savedGraph()! : props.graph}
+      />
+    </section>
+  );
+};
+
 const formatDayKey = (dayKey: string): string => {
   const [y, m, d] = dayKey.split("-").map(Number);
   const date = new Date(y, m - 1, d);
@@ -871,7 +932,7 @@ const LeaderboardHistory: Component<{ ended?: boolean }> = (props) => {
           when={days().length > 0}
           fallback={
             <div class="history-empty">
-              No past leaderboards recorded yet — history builds up as days
+              No past leaderboards recorded yet - history builds up as days
               reset.
             </div>
           }
@@ -954,8 +1015,17 @@ const LeaderboardHistory: Component<{ ended?: boolean }> = (props) => {
 };
 
 const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
+  const savedGraphQuery = createQuery(() => ({
+    queryKey: ["saved-graph"],
+    queryFn: fetchSavedGraph,
+    staleTime: Infinity,
+    retry: 1,
+  }));
   const lb = (): ReviewerEntry[] => props.resp.data.reviewerLb ?? [];
-  const graph = (): Graph => props.resp.data.graph;
+  const graph = (): Graph => {
+    const saved = savedGraphQuery.data?.graph;
+    return saved && saved.dates.length > 0 ? saved : props.resp.data.graph;
+  };
 
   const totalDevlogs = createMemo(() =>
     lb().reduce((s, r) => s + r.devlogsLastThreeDays, 0),
@@ -1046,7 +1116,7 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
                   >
                     {entry.reviewer}
                   </a>{" "}
-                  — {entry.devlogsLastThreeDays.toLocaleString()}
+                  - {entry.devlogsLastThreeDays.toLocaleString()}
                 </span>
               )}
             </For>
@@ -1066,7 +1136,7 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
                   >
                     {entry.reviewer}
                   </a>{" "}
-                  — {entry.projectsReviewedLastThreeDays.toLocaleString()}
+                  - {entry.projectsReviewedLastThreeDays.toLocaleString()}
                 </span>
               )}
             </For>
@@ -1086,7 +1156,7 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
                   >
                     {entry.reviewer}
                   </a>{" "}
-                  — {Math.round(entry.stardustEarnt).toLocaleString()}
+                  - {Math.round(entry.stardustEarnt).toLocaleString()}
                 </span>
               )}
             </For>
@@ -1106,7 +1176,7 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
                   >
                     {entry.reviewer}
                   </a>{" "}
-                  — {entry.days} day{entry.days !== 1 ? "s" : ""} at 30+
+                  - {entry.days} day{entry.days !== 1 ? "s" : ""} at 30+
                 </span>
               )}
             </For>
@@ -1893,10 +1963,7 @@ const App = (): JSX.Element => {
               <ReviewChart graph={resp().data.graph} />
             </section>
 
-            <section class="chart-section">
-              <h2>Reviews by Date</h2>
-              <ReviewsByDateChart graph={resp().data.graph} />
-            </section>
+            <ReviewsByDateSection graph={resp().data.graph} />
           </>
         )}
       </Show>
