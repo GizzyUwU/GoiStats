@@ -1583,7 +1583,7 @@ const App = (): JSX.Element => {
                   <div class="ended-popup-header">
                     <div class="ended-popup-title">GOI, no more.</div>
                     <div class="ended-popup-sub">
-                      Stardance is over! No more projects in the queue to review! We are in force-retirement!
+                      Stardance is over! No more projects in the queue to review!<br/>We are in force-retirement!
                     </div>
                   </div>
                   <FinalRecap resp={resp()} />
