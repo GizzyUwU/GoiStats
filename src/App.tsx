@@ -969,15 +969,22 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
   const totalReviewers = createMemo(() => lb().length);
 
   const topDevlogs = createMemo(() =>
-    [...lb()].sort((a, b) => b.devlogsLastThreeDays - a.devlogsLastThreeDays)[0],
+    [...lb()]
+      .sort((a, b) => b.devlogsLastThreeDays - a.devlogsLastThreeDays)
+      .slice(0, 3),
   );
   const topProjects = createMemo(() =>
-    [...lb()].sort(
-      (a, b) => b.projectsReviewedLastThreeDays - a.projectsReviewedLastThreeDays,
-    )[0],
+    [...lb()]
+      .sort(
+        (a, b) =>
+          b.projectsReviewedLastThreeDays - a.projectsReviewedLastThreeDays,
+      )
+      .slice(0, 3),
   );
   const topStardust = createMemo(() =>
-    [...lb()].sort((a, b) => b.stardustEarnt - a.stardustEarnt)[0],
+    [...lb()]
+      .sort((a, b) => b.stardustEarnt - a.stardustEarnt)
+      .slice(0, 3),
   );
 
   const lockedInDays = createMemo(() => {
@@ -994,9 +1001,11 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
 
   const topLockedIn = createMemo(() => {
     const entries = [...lockedInDays().entries()];
-    if (entries.length === 0) return null;
-    const sorted = entries.sort((a, b) => b[1] - a[1]);
-    return { reviewer: sorted[0][0], days: sorted[0][1] };
+    if (entries.length === 0) return [];
+    return entries
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([reviewer, days]) => ({ reviewer, days }));
   });
 
   return (
@@ -1025,67 +1034,83 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
       <div class="recap-highlights">
         <div class="recap-highlight">
           <span class="recap-highlight-label">Most Devlogs</span>
-          <Show when={topDevlogs()}>
-            <span class="recap-highlight-value">
-              <a
-                class="a-tag"
-                href={
-                  "https://stardance.hackclub.com/@" + topDevlogs()!.reviewer
-                }
-              >
-                {topDevlogs()!.reviewer}
-              </a>{" "}
-              — {topDevlogs()!.devlogsLastThreeDays.toLocaleString()}
-            </span>
-          </Show>
+          <div class="recap-highlight-ranks">
+            <For each={topDevlogs()}>
+              {(entry, i) => (
+                <span class={`recap-highlight-value rank-${i()}`}>
+                  <a
+                    class="a-tag"
+                    href={
+                      "https://stardance.hackclub.com/@" + entry.reviewer
+                    }
+                  >
+                    {entry.reviewer}
+                  </a>{" "}
+                  — {entry.devlogsLastThreeDays.toLocaleString()}
+                </span>
+              )}
+            </For>
+          </div>
         </div>
         <div class="recap-highlight">
           <span class="recap-highlight-label">Most Projects</span>
-          <Show when={topProjects()}>
-            <span class="recap-highlight-value">
-              <a
-                class="a-tag"
-                href={
-                  "https://stardance.hackclub.com/@" + topProjects()!.reviewer
-                }
-              >
-                {topProjects()!.reviewer}
-              </a>{" "}
-              — {topProjects()!.projectsReviewedLastThreeDays.toLocaleString()}
-            </span>
-          </Show>
+          <div class="recap-highlight-ranks">
+            <For each={topProjects()}>
+              {(entry, i) => (
+                <span class={`recap-highlight-value rank-${i()}`}>
+                  <a
+                    class="a-tag"
+                    href={
+                      "https://stardance.hackclub.com/@" + entry.reviewer
+                    }
+                  >
+                    {entry.reviewer}
+                  </a>{" "}
+                  — {entry.projectsReviewedLastThreeDays.toLocaleString()}
+                </span>
+              )}
+            </For>
+          </div>
         </div>
         <div class="recap-highlight">
           <span class="recap-highlight-label">Most Stardust</span>
-          <Show when={topStardust()}>
-            <span class="recap-highlight-value">
-              <a
-                class="a-tag"
-                href={
-                  "https://stardance.hackclub.com/@" + topStardust()!.reviewer
-                }
-              >
-                {topStardust()!.reviewer}
-              </a>{" "}
-              — {Math.round(topStardust()!.stardustEarnt).toLocaleString()}
-            </span>
-          </Show>
+          <div class="recap-highlight-ranks">
+            <For each={topStardust()}>
+              {(entry, i) => (
+                <span class={`recap-highlight-value rank-${i()}`}>
+                  <a
+                    class="a-tag"
+                    href={
+                      "https://stardance.hackclub.com/@" + entry.reviewer
+                    }
+                  >
+                    {entry.reviewer}
+                  </a>{" "}
+                  — {Math.round(entry.stardustEarnt).toLocaleString()}
+                </span>
+              )}
+            </For>
+          </div>
         </div>
         <div class="recap-highlight">
           <span class="recap-highlight-label">Most Locked In</span>
-          <Show when={topLockedIn()}>
-            <span class="recap-highlight-value">
-              <a
-                class="a-tag"
-                href={
-                  "https://stardance.hackclub.com/@" + topLockedIn()!.reviewer
-                }
-              >
-                {topLockedIn()!.reviewer}
-              </a>{" "}
-              — {topLockedIn()!.days} day{topLockedIn()!.days !== 1 ? "s" : ""} at 30+
-            </span>
-          </Show>
+          <div class="recap-highlight-ranks">
+            <For each={topLockedIn()}>
+              {(entry, i) => (
+                <span class={`recap-highlight-value rank-${i()}`}>
+                  <a
+                    class="a-tag"
+                    href={
+                      "https://stardance.hackclub.com/@" + entry.reviewer
+                    }
+                  >
+                    {entry.reviewer}
+                  </a>{" "}
+                  — {entry.days} day{entry.days !== 1 ? "s" : ""} at 30+
+                </span>
+              )}
+            </For>
+          </div>
         </div>
       </div>
     </section>
@@ -1486,7 +1511,7 @@ const App = (): JSX.Element => {
                     &times;
                   </button>
                   <div class="ended-popup-header">
-                    <div class="ended-popup-title">GOI has ended</div>
+                    <div class="ended-popup-title">GOI, no more.</div>
                     <div class="ended-popup-sub">
                       Stardance is over! No more projects in the queue to review! We are in force-retirement!
                     </div>
