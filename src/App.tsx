@@ -47,6 +47,38 @@ const PALETTE = [
   "#a6adc8",
 ] as const;
 
+type LockStats = {
+  lockedIn: number;
+  lockedOut: number;
+};
+
+const LOCKED_IN_THRESHOLD = 30;
+
+// Count graph days at/above the lock-in threshold and below it for every
+// reviewer we know about. Reviewers absent from a day count as 0 reviews, so
+// a day with no activity is a locked-out day.
+const computeLockStats = (
+  graph: Graph,
+  reviewers: Iterable<string>,
+): Map<string, LockStats> => {
+  const stats = new Map<string, LockStats>();
+  for (const reviewer of reviewers) {
+    stats.set(reviewer, { lockedIn: 0, lockedOut: 0 });
+  }
+  for (const day of graph.dates) {
+    const reviewsByReviewer = new Map<string, number>();
+    for (const entry of day.reviewers) {
+      reviewsByReviewer.set(entry.reviewer, entry.reviews);
+    }
+    for (const [reviewer, stat] of stats) {
+      const reviews = reviewsByReviewer.get(reviewer) ?? 0;
+      if (reviews >= LOCKED_IN_THRESHOLD) stat.lockedIn += 1;
+      else stat.lockedOut += 1;
+    }
+  }
+  return stats;
+};
+
 const DEFAULT_HIDDEN = ["hardware"];
 const isShartHost = (): boolean =>
   typeof window !== "undefined" &&
@@ -377,7 +409,9 @@ const CategoriesPieChart: Component<{
   );
 };
 
-const ReviewsByDateChart: Component<{ graph: Graph }> = (props) => {
+const ReviewsByDateChart: Component<{ graph: Graph; fillGaps?: boolean }> = (
+  props,
+) => {
   let containerRef!: HTMLDivElement;
   let svgRef!: SVGSVGElement;
   const [hidden, setHidden] = createSignal<Set<string>>(new Set());
@@ -438,6 +472,7 @@ const ReviewsByDateChart: Component<{ graph: Graph }> = (props) => {
       (a, b) => a.date.getTime() - b.date.getTime(),
     );
     if (entries.length === 0) return [];
+    if (props.fillGaps === false) return entries;
     const start = new Date(entries[0].date);
     start.setHours(0, 0, 0, 0);
     const end = new Date(entries[entries.length - 1].date);
@@ -768,7 +803,14 @@ type SortKey =
   | "projectsReviewedLastThreeDays"
   | "projectsReviewedToday"
   | "lockedInSoFarThisWeek"
-  | "stardustEarnt";
+  | "stardustEarnt"
+  | "lockedInDays"
+  | "lockedOutDays";
+
+type LeaderboardRow = ReviewerEntry & {
+  lockedInDays: number;
+  lockedOutDays: number;
+};
 
 type SortDirection = "asc" | "desc";
 
@@ -846,6 +888,7 @@ const ReviewsByDateSection: Component<{ graph: Graph }> = (props) => {
       </div>
       <ReviewsByDateChart
         graph={showingSaved() ? savedGraph()! : props.graph}
+        fillGaps={!showingSaved()}
       />
     </section>
   );
@@ -1057,25 +1100,37 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
       .slice(0, 3),
   );
 
-  const lockedInDays = createMemo(() => {
-    const counts = new Map<string, number>();
+  const lockStats = createMemo(() => {
+    const reviewers = new Set<string>();
+    for (const entry of lb()) reviewers.add(entry.reviewer);
     for (const day of graph().dates) {
-      for (const entry of day.reviewers) {
-        if (entry.reviews >= 30) {
-          counts.set(entry.reviewer, (counts.get(entry.reviewer) ?? 0) + 1);
-        }
-      }
+      for (const entry of day.reviewers) reviewers.add(entry.reviewer);
     }
-    return counts;
+    return computeLockStats(graph(), reviewers);
   });
 
   const topLockedIn = createMemo(() => {
-    const entries = [...lockedInDays().entries()];
-    if (entries.length === 0) return [];
-    return entries
-      .sort((a, b) => b[1] - a[1])
+    if (graph().dates.length === 0) return [];
+    return [...lockStats().entries()]
+      .sort(
+        (a, b) =>
+          b[1].lockedIn - a[1].lockedIn ||
+          a[1].lockedOut - b[1].lockedOut,
+      )
       .slice(0, 3)
-      .map(([reviewer, days]) => ({ reviewer, days }));
+      .map(([reviewer, stats]) => ({ reviewer, days: stats.lockedIn }));
+  });
+
+  const topLockedOut = createMemo(() => {
+    if (graph().dates.length === 0) return [];
+    return [...lockStats().entries()]
+      .sort(
+        (a, b) =>
+          b[1].lockedOut - a[1].lockedOut ||
+          a[1].lockedIn - b[1].lockedIn,
+      )
+      .slice(0, 3)
+      .map(([reviewer, stats]) => ({ reviewer, days: stats.lockedOut }));
   });
 
   return (
@@ -1182,6 +1237,26 @@ const FinalRecap: Component<{ resp: GoiStatsResponse }> = (props) => {
             </For>
           </div>
         </div>
+        <div class="recap-highlight">
+          <span class="recap-highlight-label">Most Locked Out</span>
+          <div class="recap-highlight-ranks">
+            <For each={topLockedOut()}>
+              {(entry, i) => (
+                <span class={`recap-highlight-value rank-${i()}`}>
+                  <a
+                    class="a-tag"
+                    href={
+                      "https://stardance.hackclub.com/@" + entry.reviewer
+                    }
+                  >
+                    {entry.reviewer}
+                  </a>{" "}
+                  - {entry.days} day{entry.days !== 1 ? "s" : ""} under 30
+                </span>
+              )}
+            </For>
+          </div>
+        </div>
       </div>
     </section>
   );
@@ -1217,6 +1292,13 @@ const App = (): JSX.Element => {
       if (!nextRefresh) return false;
       return Math.max(1000, new Date(nextRefresh).getTime() - Date.now());
     },
+  }));
+
+  const savedGraphQuery = createQuery(() => ({
+    queryKey: ["saved-graph"],
+    queryFn: fetchSavedGraph,
+    staleTime: Infinity,
+    retry: 1,
   }));
 
   const [hiddenCats, setHiddenCats] = createSignal<Set<string>>(new Set());
@@ -1439,11 +1521,44 @@ const App = (): JSX.Element => {
   const reviewerLb = (): ReviewerEntry[] =>
     statsQuery.data?.data.reviewerLb ?? [];
 
-  const sorted = (): ReviewerEntry[] => {
-    return [...reviewerLb()].sort((a, b) => {
-      const dir = sortDir() === "desc" ? -1 : 1;
-      return (a[sortKey()] - b[sortKey()]) * dir;
-    });
+  const effectiveGraph = (): Graph => {
+    if (!statsQuery.data?.ended) {
+      return statsQuery.data?.data.graph ?? { dates: [] };
+    }
+    const saved = savedGraphQuery.data?.graph;
+    if (saved && saved.dates.length > 0) return saved;
+    return statsQuery.data?.data.graph ?? { dates: [] };
+  };
+
+  const lockStats = createMemo(() =>
+    computeLockStats(
+      effectiveGraph(),
+      reviewerLb().map((entry) => entry.reviewer),
+    ),
+  );
+
+  const sorted = (): LeaderboardRow[] => {
+    const stats = lockStats();
+    return reviewerLb()
+      .map((entry) => {
+        const lock = stats.get(entry.reviewer);
+        return {
+          ...entry,
+          lockedInDays: lock?.lockedIn ?? 0,
+          lockedOutDays: lock?.lockedOut ?? 0,
+        };
+      })
+      .sort((a, b) => {
+        const dir = sortDir() === "desc" ? -1 : 1;
+        const key = sortKey();
+        if (key === "lockedInDays") {
+          return (a.lockedInDays - b.lockedInDays) * dir;
+        }
+        if (key === "lockedOutDays") {
+          return (a.lockedOutDays - b.lockedOutDays) * dir;
+        }
+        return (a[key] - b[key]) * dir;
+      });
   };
 
   const toggleSort = (key: SortKey): void => {
@@ -1813,6 +1928,22 @@ const App = (): JSX.Element => {
                         </th>
                         <th
                           class="sortable"
+                          onClick={() => toggleSort("lockedInDays")}
+                          title="Days with 30+ devlogs reviewed, counted from the saved/live graph"
+                        >
+                          Locked In Days <span class="th-sub">(30+)</span>
+                          {sortIndicator("lockedInDays")}
+                        </th>
+                        <th
+                          class="sortable"
+                          onClick={() => toggleSort("lockedOutDays")}
+                          title="Days under 30 devlogs reviewed, counted from the saved/live graph (includes 0-review days)"
+                        >
+                          Locked Out Days <span class="th-sub">(&lt;30)</span>
+                          {sortIndicator("lockedOutDays")}
+                        </th>
+                        <th
+                          class="sortable"
                           onClick={() => toggleSort("stardustEarnt")}
                           title="Projected payout across all devlogs reviewed, all time"
                         >
@@ -1846,6 +1977,8 @@ const App = (): JSX.Element => {
                                 {entry.lockedInSoFarThisWeek}
                               </span>
                             </td>
+                            <td>{entry.lockedInDays}</td>
+                            <td>{entry.lockedOutDays}</td>
                             <td>{entry.stardustEarnt.toLocaleString()}</td>
                           </tr>
                         )}
@@ -1881,6 +2014,18 @@ const App = (): JSX.Element => {
                     onClick={() => toggleSort("lockedInSoFarThisWeek")}
                   >
                     Locked In
+                  </button>
+                  <button
+                    class={`lb-sort-btn ${sortKey() === "lockedInDays" ? "active" : ""}`}
+                    onClick={() => toggleSort("lockedInDays")}
+                  >
+                    Locked In Days
+                  </button>
+                  <button
+                    class={`lb-sort-btn ${sortKey() === "lockedOutDays" ? "active" : ""}`}
+                    onClick={() => toggleSort("lockedOutDays")}
+                  >
+                    Locked Out Days
                   </button>
                 </div>
                 <div class="lb-cards">
@@ -1936,6 +2081,18 @@ const App = (): JSX.Element => {
                               class={`lb-card-stat-val ${entry.lockedInStatus ? "locked" : ""}`}
                             >
                               {entry.lockedInSoFarThisWeek}
+                            </span>
+                          </div>
+                          <div class="lb-card-stat">
+                            <span class="lb-card-stat-label">In Days</span>
+                            <span class="lb-card-stat-val">
+                              {entry.lockedInDays}
+                            </span>
+                          </div>
+                          <div class="lb-card-stat">
+                            <span class="lb-card-stat-label">Out Days</span>
+                            <span class="lb-card-stat-val">
+                              {entry.lockedOutDays}
                             </span>
                           </div>
                         </div>
